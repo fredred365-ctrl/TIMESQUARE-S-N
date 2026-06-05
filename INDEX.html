@@ -1,0 +1,1525 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>SOFTCALL – Gestion des pointages</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/otpauth@7.1.1/dist/otpauth.umd.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <style>
+        :root { --bg: #f4f6f9; --card-bg: #ffffff; --text: #212529; --navbar-bg: #1e2a38; --border: #dee2e6; --input-bg: #ffffff; }
+        body.dark { --bg: #1e1e2f; --card-bg: #2a2a3d; --text: #e0e0e0; --navbar-bg: #111; --border: #444; --input-bg: #2a2a3d; }
+        body { background-color: var(--bg); color: var(--text); font-family: 'Segoe UI', sans-serif; transition: background-color 0.3s, color 0.3s; }
+        .navbar { background-color: var(--navbar-bg); }
+        .card { background-color: var(--card-bg); border-color: var(--border); border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .table { color: var(--text); }
+        .table td, .table th { border-color: var(--border); }
+        .form-control, .form-select { background-color: var(--input-bg); color: var(--text); border-color: var(--border); }
+        .keypad-btn { width: 60px; height: 60px; margin: 3px; font-size: 1.5rem; }
+        .signature-ok { color: #198754; }
+        .signature-wait { color: #dc3545; }
+        .modal-content { background-color: var(--card-bg); color: var(--text); }
+        /* Pauses */
+        .pause-badge { display:inline-block; padding:2px 8px; border-radius:20px; font-size:.78rem; font-weight:600; }
+        .pause-en-cours { background:#fff3cd; color:#856404; border:1px solid #ffc107; }
+        .pause-termine { background:#d1e7dd; color:#0a3622; border:1px solid #198754; }
+        .pause-dispo { background:#e2e3e5; color:#41464b; border:1px solid #adb5bd; }
+        .pause-depasse { background:#f8d7da; color:#842029; border:1px solid #dc3545; }
+        .live-dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#198754; animation:pulse 1.2s infinite; margin-right:5px; }
+        @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.4;transform:scale(1.3)} }
+        .collab-pause-row { border-left:4px solid #ffc107 !important; }
+        .timer-live { font-family:monospace; font-weight:700; font-size:.9rem; }
+        #pauseLiveTable td, #pauseLiveTable th { vertical-align:middle; }
+        .pause-progress { height:6px; border-radius:3px; background:#dee2e6; overflow:hidden; min-width:80px; }
+        .pause-progress-bar { height:100%; border-radius:3px; transition:width .5s; }
+        .btn-xs { padding:2px 6px; font-size:.75rem; border-radius:4px; }
+    </style>
+</head>
+<body>
+
+<nav class="navbar navbar-dark">
+    <div class="container-fluid">
+        <span class="navbar-brand"><i class="fas fa-clock me-2"></i>SOFTCALL</span>
+        <div class="d-flex gap-2">
+            <button id="btnRefreshAll" class="btn btn-outline-info btn-sm d-none" onclick="refreshAllTabs()">
+                <i class="fas fa-sync-alt me-1"></i> Actualiser
+            </button>
+            <button id="btnLogout" class="btn btn-outline-light btn-sm"><i class="fas fa-sign-out-alt"></i> Déconnexion</button>
+        </div>
+    </div>
+</nav>
+
+<div id="app" class="container-fluid mt-3">
+    <div id="loginScreen" class="row justify-content-center">
+        <div class="col-md-5"><div class="card p-4">
+            <h4 class="text-center mb-3">Connexion SOFTCALL</h4>
+            <div id="loginRole" class="d-grid gap-2">
+                <button class="btn btn-primary btn-lg" onclick="showAdminLogin()">Admin</button>
+                <button class="btn btn-success btn-lg" onclick="showCollabLogin()">Collaborateur</button>
+            </div>
+            <div id="adminLoginForm" class="mt-3 d-none">
+                <input type="password" id="adminPass" class="form-control mb-2" placeholder="Mot de passe admin"
+                    onkeydown="if(event.key==='Enter') loginAdmin()">
+                <button class="btn btn-primary w-100" onclick="loginAdmin()">Valider</button>
+                <div class="text-center mt-2">
+                    <a href="#" class="small text-muted" onclick="showResetPasswordModal()">
+                        <i class="fas fa-key me-1"></i>Mot de passe oublié ?
+                    </a>
+                </div>
+            </div>
+            <div id="collabLoginForm" class="mt-3 d-none">
+                <select id="collabSelect" class="form-select mb-2"></select>
+                <div class="text-center mb-2">Code PIN</div>
+                <div id="collabPinDisplay" class="text-center h4 border p-2 mb-2">****</div>
+                <div id="keypadCollabLogin" class="d-flex flex-wrap justify-content-center"></div>
+                <button class="btn btn-success w-100 mt-2" onclick="loginCollab()">Connexion</button>
+            </div>
+        </div></div>
+    </div>
+    <div id="adminPanel" class="d-none">
+        <ul class="nav nav-tabs mb-3">
+            <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabDashboard">Tableau de bord</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabCollaborateurs">Collaborateurs</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabPointages">Pointages</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabAbsences">Absences</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabCommentaires">Commentaires</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabPauses"><span class="live-dot"></span>Pauses</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabRapports">Rapports</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabParametres">Paramètres</button></li>
+        </ul>
+        <div class="tab-content">
+            <div class="tab-pane fade show active" id="tabDashboard"></div>
+            <div class="tab-pane fade" id="tabCollaborateurs"></div>
+            <div class="tab-pane fade" id="tabPointages"></div>
+            <div class="tab-pane fade" id="tabAbsences"></div>
+            <div class="tab-pane fade" id="tabCommentaires"></div>
+            <div class="tab-pane fade" id="tabPauses"></div>
+            <div class="tab-pane fade" id="tabRapports"></div>
+            <div class="tab-pane fade" id="tabParametres"></div>
+        </div>
+    </div>
+    <div id="collabPanel" class="d-none row justify-content-center">
+        <div class="col-md-6"><div class="card p-4" id="collabDashboard"></div></div>
+    </div>
+</div>
+
+<script>
+// ==================== FIREBASE CONFIG ====================
+const firebaseConfig = {
+    apiKey: "AIzaSyBuaLANxN8IppfAvbHAxUbkBCQGZjueM3o",
+    authDomain: "timesquare-b.firebaseapp.com",
+    projectId: "timesquare-b",
+    storageBucket: "timesquare-b.firebasestorage.app",
+    messagingSenderId: "548939994649",
+    appId: "1:548939994649:web:b70c8be2b138f36b9e7c88"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+const auth = firebase.auth();
+
+// ==================== COLLECTIONS ====================
+const collabsColl = db.collection('collaborators');
+const pointagesColl = db.collection('pointages');
+const absencesColl = db.collection('absences');
+const commentsColl = db.collection('comments');
+const countersColl = db.collection('counters');
+const settingsColl = db.collection('settings');
+const pausesColl = db.collection('pauses');
+
+// ==================== VARIABLES GLOBALES ====================
+let currentUser = null;
+let collaborators = [];
+let pointages = [];
+let absences = [];
+let comments = [];
+let pauses = [];
+let pausesUnsubscribe = null;
+let pauseLiveInterval = null;
+let collabPinInput = "";
+
+// ==================== FONCTIONS UTILITAIRES ====================
+function generateTotpSecret() {
+    if (OTPAuth && OTPAuth.Secret && OTPAuth.Secret.random) {
+        try { return OTPAuth.Secret.random(20).base32; } catch(e) { console.warn(e); }
+    }
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    let secret = '';
+    for (let i = 0; i < 32; i++) secret += chars[Math.floor(Math.random() * chars.length)];
+    return secret;
+}
+
+async function getNextId(type) {
+    const docRef = countersColl.doc(type);
+    const doc = await docRef.get();
+    let current = doc.exists ? doc.data().value : 0;
+    current++;
+    await docRef.set({ value: current });
+    return current;
+}
+
+async function loadAllData() {
+    const collabSnap = await collabsColl.get();
+    collaborators = collabSnap.docs.map(d => ({ id: parseInt(d.id), ...d.data() }));
+    const pointageSnap = await pointagesColl.get();
+    pointages = pointageSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const absSnap = await absencesColl.get();
+    absences = absSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const commSnap = await commentsColl.get();
+    comments = commSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const pauseSnap = await pausesColl.get();
+    pauses = pauseSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    console.log("Données chargées");
+}
+
+async function initDefaultData() {
+    const existing = await collabsColl.limit(1).get();
+    if (!existing.empty) return;
+    console.log("Création des 60 collaborateurs par défaut...");
+    for (let i = 1; i <= 60; i++) {
+        const name = "Collaborateur " + i;
+        const totpSecret = generateTotpSecret();
+        await collabsColl.doc(i.toString()).set({
+            id: i, name: name, department: "Général",
+            pin: "1234", phone: "", totpSecret: totpSecret
+        });
+    }
+    await countersColl.doc('collab').set({ value: 60 });
+    await countersColl.doc('pointage').set({ value: 0 });
+    await countersColl.doc('absence').set({ value: 0 });
+    await countersColl.doc('comment').set({ value: 0 });
+    const adminDoc = await settingsColl.doc('admin').get();
+    if (!adminDoc.exists) await settingsColl.doc('admin').set({ password: 'admin123' });
+    const themeDoc = await settingsColl.doc('theme').get();
+    if (!themeDoc.exists) await settingsColl.doc('theme').set({ value: 'light' });
+    const securityDoc = await settingsColl.doc('securityMode').get();
+    if (!securityDoc.exists) await settingsColl.doc('securityMode').set({ mode: 'totp' });
+}
+
+// ==================== AUTHENTIFICATION ====================
+auth.signInAnonymously().catch(e => console.error(e));
+auth.onAuthStateChanged(async user => {
+    if (user) {
+        await initDefaultData();
+        await loadAllData();
+        const themeDoc = await settingsColl.doc('theme').get();
+        if (themeDoc.exists) document.body.classList.toggle('dark', themeDoc.data().value === 'dark');
+        // Remplir la liste des collaborateurs dans le login
+        const select = document.getElementById('collabSelect');
+        if (select) select.innerHTML = '<option value="">-- Choisir --</option>' + collaborators.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+        document.getElementById('loginScreen').classList.remove('d-none');
+    }
+});
+
+// ==================== AFFICHAGE DES INTERFACES ====================
+function showAdminLogin() {
+    document.getElementById('loginRole').classList.add('d-none');
+    document.getElementById('adminLoginForm').classList.remove('d-none');
+    document.getElementById('collabLoginForm').classList.add('d-none');
+}
+function showCollabLogin() {
+    document.getElementById('loginRole').classList.add('d-none');
+    document.getElementById('adminLoginForm').classList.add('d-none');
+    document.getElementById('collabLoginForm').classList.remove('d-none');
+    buildKeypad('keypadCollabLogin', digit => {
+        if (collabPinInput.length < 4) { collabPinInput += digit; document.getElementById('collabPinDisplay').innerText = collabPinInput.padEnd(4, '*'); }
+    }, () => {
+        collabPinInput = collabPinInput.slice(0,-1);
+        document.getElementById('collabPinDisplay').innerText = collabPinInput.padEnd(4, '*');
+    });
+    collabPinInput = '';
+    document.getElementById('collabPinDisplay').innerText = '****';
+}
+async function loginAdmin() {
+    const pass = document.getElementById('adminPass').value;
+    const adminDoc = await settingsColl.doc('admin').get();
+    if (adminDoc.exists && adminDoc.data().password === pass) {
+        currentUser = { type: 'admin' };
+        await showInterface();
+    } else alert('Mot de passe incorrect');
+}
+async function loginCollab() {
+    const collabId = parseInt(document.getElementById('collabSelect').value);
+    if (!collabId) return alert('Choisissez un nom');
+    const collab = collaborators.find(c => c.id === collabId);
+    if (collab && collab.pin === collabPinInput) {
+        currentUser = { type: 'collab', id: collab.id, name: collab.name };
+        await showInterface();
+    } else alert('PIN incorrect');
+}
+function logout() {
+    stopPausesRealtime();
+    currentUser = null;
+    document.getElementById('loginScreen').classList.remove('d-none');
+    document.getElementById('adminPanel').classList.add('d-none');
+    document.getElementById('collabPanel').classList.add('d-none');
+    document.getElementById('btnRefreshAll').classList.add('d-none');
+    document.getElementById('loginRole').classList.remove('d-none');
+    document.getElementById('adminLoginForm').classList.add('d-none');
+    document.getElementById('collabLoginForm').classList.add('d-none');
+    document.getElementById('adminPass').value = '';
+}
+document.getElementById('btnLogout').addEventListener('click', logout);
+
+async function showInterface() {
+    document.getElementById('loginScreen').classList.add('d-none');
+    if (currentUser.type === 'admin') {
+        document.getElementById('adminPanel').classList.remove('d-none');
+        document.getElementById('collabPanel').classList.add('d-none');
+        document.getElementById('btnRefreshAll').classList.remove('d-none');
+        await loadAllData();
+        await renderAllAdminTabs();
+    } else {
+        document.getElementById('collabPanel').classList.remove('d-none');
+        document.getElementById('adminPanel').classList.add('d-none');
+        document.getElementById('btnRefreshAll').classList.add('d-none');
+        await renderCollabDashboard();
+    }
+}
+
+// ==================== FONCTIONS ADMIN (complètes) ====================
+async function renderAllAdminTabs() {
+    renderDashboard();
+    renderCollaborateurs();
+    renderPointages();
+    renderAbsences();
+    renderCommentaires();
+    renderPausesTab();
+    renderRapports();
+    renderParametres();
+    startPausesRealtime();
+}
+
+function renderDashboard() {
+    const today = new Date().toISOString().split('T')[0];
+    const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - weekStart.getDay() + 1);
+    const weekStartStr = weekStart.toISOString().split('T')[0];
+    const period = document.getElementById('dashboardPeriod')?.value || 'today';
+    const filterDate = p => period === 'week' ? (p.date >= weekStartStr && p.date <= today) : p.date === today;
+    const filtered = pointages.filter(filterDate);
+    const signedArr = filtered.filter(p => p.type === 'arrivee' && p.signe).length;
+    const signedDep = filtered.filter(p => p.type === 'depart' && p.signe).length;
+    const absentCount = absences.filter(a => a.startDate <= today && a.endDate >= today).length;
+    const total = collaborators.length;
+    const presents = collaborators.filter(c => filtered.some(p => p.collaboratorId === c.id && p.type === 'arrivee' && p.signe)).length;
+    const nonPointes = total - presents - absentCount;
+    let html = `<div class="d-flex align-items-center mb-3"><h5>Tableau de bord</h5><select id="dashboardPeriod" class="form-select form-select-sm w-auto ms-2" onchange="renderDashboard()"><option value="today">Aujourd'hui</option><option value="week">Cette semaine</option></select></div>
+    <div class="row g-3"><div class="col-md-3"><div class="card p-3 text-center"><h6>Collaborateurs</h6><h2>${total}</h2></div></div>
+    <div class="col-md-3"><div class="card p-3 text-center"><h6>Arrivées signées</h6><h2>${signedArr}</h2></div></div>
+    <div class="col-md-3"><div class="card p-3 text-center"><h6>Départs signés</h6><h2>${signedDep}</h2></div></div>
+    <div class="col-md-3"><div class="card p-3 text-center"><h6>Absents</h6><h2>${absentCount}</h2></div></div></div>
+    <div class="row mt-3"><div class="col-md-6"><canvas id="chartDashboard"></canvas></div></div>`;
+    document.getElementById('tabDashboard').innerHTML = html;
+    new Chart(document.getElementById('chartDashboard'), { type: 'pie', data: { labels: ['Présents','Absents','Non pointés'], datasets: [{ data: [presents, absentCount, nonPointes], backgroundColor: ['#198754','#dc3545','#ffc107'] }] } });
+}
+
+function renderCollaborateurs() {
+    let html = `<div class="d-flex justify-content-between"><h5>Collaborateurs</h5><button class="btn btn-primary btn-sm" onclick="showAddCollabModal()"><i class="fas fa-plus"></i> Ajouter</button></div>
+    <table class="table table-bordered"><thead><tr><th>Nom</th><th>Département</th><th>Téléphone</th><th>PIN</th><th>TOTP</th><th>Actions</th></tr></thead><tbody>`;
+    collaborators.forEach(c => {
+        html += `<tr>
+            <td>${c.name}</td><td>${c.department}</td><td>${c.phone || ''}</td><td>****</td>
+            <td><button class="btn btn-sm btn-outline-secondary" onclick="showTotpQr(${c.id})"><i class="fas fa-qrcode"></i> Configurer</button></td>
+            <td><button class="btn btn-info btn-sm" onclick="viewCollabReport(${c.id})"><i class="fas fa-chart-bar"></i></button>
+                <button class="btn btn-warning btn-sm" onclick="editCollab(${c.id})"><i class="fas fa-edit"></i></button>
+                <button class="btn btn-danger btn-sm" onclick="deleteCollab(${c.id})"><i class="fas fa-trash"></i></button></td>
+        </tr>`;
+    });
+    html += `</tbody></table>`;
+    document.getElementById('tabCollaborateurs').innerHTML = html;
+}
+
+async function showAddCollabModal() {
+    const name = prompt('Nom complet :');
+    if (!name?.trim()) return alert('Nom requis');
+    const dept = prompt('Département :', 'Non spécifié');
+    const phone = prompt('Téléphone :', '+216');
+    const newId = await getNextId('collab');
+    const totpSecret = generateTotpSecret();
+    const newCollab = { id: newId, name: name.trim(), department: dept?.trim() || 'Non spécifié', pin: '1234', phone: phone?.trim() || '', totpSecret };
+    await collabsColl.doc(newId.toString()).set(newCollab);
+    await loadAllData();
+    renderCollaborateurs();
+    renderDashboard();
+    alert(`Collaborateur ajouté`);
+}
+async function editCollab(id) {
+    const c = collaborators.find(c => c.id === id);
+    const newName = prompt('Nom :', c.name);
+    const newDept = prompt('Département :', c.department);
+    const newPhone = prompt('Téléphone :', c.phone);
+    if (newName !== null) c.name = newName;
+    if (newDept !== null) c.department = newDept;
+    if (newPhone !== null) c.phone = newPhone;
+    if (confirm('Modifier le PIN ?')) {
+        const pin = prompt('Nouveau PIN (4 chiffres) :', c.pin);
+        if (pin && /^\d{4}$/.test(pin)) c.pin = pin;
+    }
+    if (confirm('Régénérer le secret TOTP ?')) {
+        c.totpSecret = generateTotpSecret();
+    }
+    await collabsColl.doc(id.toString()).set(c);
+    await loadAllData();
+    renderCollaborateurs();
+}
+async function deleteCollab(id) {
+    if (!confirm('Supprimer définitivement ?')) return;
+    await collabsColl.doc(id.toString()).delete();
+    const pointagesSnap = await pointagesColl.where('collaboratorId', '==', id).get();
+    pointagesSnap.forEach(d => d.ref.delete());
+    const absSnap = await absencesColl.where('collaboratorId', '==', id).get();
+    absSnap.forEach(d => d.ref.delete());
+    const commSnap = await commentsColl.where('collaboratorId', '==', id).get();
+    commSnap.forEach(d => d.ref.delete());
+    await loadAllData();
+    renderCollaborateurs();
+    renderDashboard();
+}
+function viewCollabReport(id) {
+    const c = collaborators.find(c => c.id === id);
+    const nbPoints = pointages.filter(p => p.collaboratorId === id).length;
+    const nbAbs = absences.filter(a => a.collaboratorId === id).length;
+    alert(`Rapport ${c.name}\nPointages : ${nbPoints}\nAbsences : ${nbAbs}`);
+}
+
+function showTotpQr(collabId) {
+    const collab = collaborators.find(c => c.id === collabId);
+    if (!collab) return;
+    const totp = new OTPAuth.TOTP({ issuer: 'SOFTCALL', label: collab.name, algorithm: 'SHA1', digits: 6, period: 30, secret: OTPAuth.Secret.fromBase32(collab.totpSecret) });
+    const uri = totp.toString();
+    const qrSrc = `https://quickchart.io/qr?size=200x200&text=${encodeURIComponent(uri)}`;
+    showModal('Configuration Google Authenticator', `<p>Scannez ce QR code :</p><img src="${qrSrc}" class="img-fluid"><p class="mt-2">Secret : <code>${collab.totpSecret}</code></p><p class="text-danger">⚠️ À montrer uniquement au collaborateur.</p>`);
+}
+
+function verifyTotp(collabId, token) {
+    const collab = collaborators.find(c => c.id === collabId);
+    if (!collab || !collab.totpSecret) return false;
+    try {
+        const totp = new OTPAuth.TOTP({ issuer: 'SOFTCALL', label: collab.name, algorithm: 'SHA1', digits: 6, period: 30, secret: OTPAuth.Secret.fromBase32(collab.totpSecret) });
+        return totp.validate({ token, window: 1 }) === 0;
+    } catch(e) { return false; }
+}
+
+// Pointages
+function renderPointages(filterText = '', filterStatus = 'all', viewMode = 'groupe') {
+    // Construire une vue groupée par (collaborateur, date)
+    const pairs = {};
+    pointages.forEach(p => {
+        const key = `${p.collaboratorId}_${p.date}`;
+        if (!pairs[key]) pairs[key] = { collaboratorId: p.collaboratorId, date: p.date, arrivee: null, depart: null };
+        if (p.type === 'arrivee') pairs[key].arrivee = p;
+        else if (p.type === 'depart') pairs[key].depart = p;
+    });
+
+    let rows = Object.values(pairs).map(r => {
+        const c = collaborators.find(co => co.id === r.collaboratorId);
+        const com = comments.find(co => co.collaboratorId === r.collaboratorId && co.date === r.date);
+        const h = computeHeuresNettes(r.collaboratorId, r.date);
+        return { ...r, collabName: c?.name || '?', dept: c?.department || '—', commentText: com?.text || '', heures: h };
+    });
+
+    // Filtres
+    if (filterText) rows = rows.filter(r => r.collabName.toLowerCase().includes(filterText.toLowerCase()));
+    if (filterStatus === 'complet') rows = rows.filter(r => r.arrivee?.signe && r.depart?.signe);
+    else if (filterStatus === 'incomplet') rows = rows.filter(r => !r.arrivee?.signe || !r.depart?.signe);
+    else if (filterStatus === 'depassement') rows = rows.filter(r => r.heures && r.heures.depassement > 0);
+
+    // Tri : date desc, nom asc
+    rows.sort((a,b) => b.date.localeCompare(a.date) || a.collabName.localeCompare(b.collabName));
+
+    // Totaux pour le résumé
+    const totalJours = rows.length;
+    const totalNetMin = rows.reduce((acc, r) => acc + (r.heures ? r.heures.nettes * 60 : 0), 0);
+    const totalDepMin = rows.reduce((acc, r) => acc + (r.heures ? r.heures.depassement * 60 : 0), 0);
+    const nbDep = rows.filter(r => r.heures && r.heures.depassement > 0).length;
+
+    const fmtCell = (p) => {
+        if (!p) return '<span class="text-muted">—</span>';
+        const sig = p.signe ? '<span class="text-success ms-1">✓</span>' : '<span class="text-danger ms-1">⌛</span>';
+        return `<strong>${p.time}</strong>${sig}`;
+    };
+
+    let html = `
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+        <h5 class="mb-0">Pointages</h5>
+        <div class="d-flex gap-2 flex-wrap">
+            <input type="text" id="pointageSearch" class="form-control form-control-sm" placeholder="Recherche..." style="width:160px" value="${filterText}"
+                onkeyup="renderPointages(this.value, document.getElementById('filterStatus').value)">
+            <select id="filterStatus" class="form-select form-select-sm" style="width:180px"
+                onchange="renderPointages(document.getElementById('pointageSearch').value, this.value)">
+                <option value="all" ${filterStatus==='all'?'selected':''}>Tous</option>
+                <option value="complet" ${filterStatus==='complet'?'selected':''}>Complets (arrivée+départ)</option>
+                <option value="incomplet" ${filterStatus==='incomplet'?'selected':''}>Incomplets</option>
+                <option value="depassement" ${filterStatus==='depassement'?'selected':''}>Avec dépassement</option>
+            </select>
+            <button class="btn btn-sm btn-outline-secondary" onclick="showAddPointageModal()"><i class="fas fa-plus"></i> Ajouter</button>
+            <button class="btn btn-sm btn-outline-success" onclick="exportPointagesGroupes()"><i class="fas fa-file-excel"></i> Excel</button>
+        </div>
+    </div>
+
+    <div class="row g-2 mb-3">
+        <div class="col-6 col-md-3"><div class="card p-2 text-center border-primary"><small class="text-muted">Journées</small><div class="fw-bold text-primary">${totalJours}</div></div></div>
+        <div class="col-6 col-md-3"><div class="card p-2 text-center border-success"><small class="text-muted">Total heures nettes</small><div class="fw-bold text-success">${formatHeures(totalNetMin/60)}</div></div></div>
+        <div class="col-6 col-md-3"><div class="card p-2 text-center border-danger"><small class="text-muted">Total dépassements</small><div class="fw-bold text-danger">${Math.round(totalDepMin)}min</div></div></div>
+        <div class="col-6 col-md-3"><div class="card p-2 text-center border-warning"><small class="text-muted">Journées avec dép.</small><div class="fw-bold text-warning">${nbDep}</div></div></div>
+    </div>
+
+    <div class="table-responsive">
+    <table class="table table-bordered table-hover" id="pointagesTable">
+        <thead class="table-dark">
+            <tr>
+                <th>Collaborateur</th>
+                <th>Département</th>
+                <th>Date</th>
+                <th>Arrivée</th>
+                <th>Départ</th>
+                <th>Temps brut</th>
+                <th>Dépassement pause</th>
+                <th class="table-success">⏱ Temps net</th>
+                <th>Commentaire</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>`;
+
+    if (rows.length === 0) {
+        html += `<tr><td colspan="10" class="text-center py-4 text-muted">Aucun pointage trouvé.</td></tr>`;
+    }
+
+    rows.forEach(r => {
+        const h = r.heures;
+        const depMin = h ? Math.round(h.depassement * 60) : 0;
+        const brutCell = h ? formatHeures(h.brutes) : '<span class="text-muted">—</span>';
+        const depCell = depMin > 0
+            ? `<span class="badge bg-danger">−${depMin}min</span>`
+            : '<span class="text-muted">—</span>';
+        const netCell = h
+            ? `<strong class="${h.depassement > 0 ? 'text-danger' : 'text-success'}">${formatHeures(h.nettes)}</strong>`
+            : '<span class="text-muted">—</span>';
+        const rowClass = depMin > 0 ? 'table-warning' : '';
+
+        html += `<tr class="${rowClass}">
+            <td><strong>${r.collabName}</strong></td>
+            <td><small>${r.dept}</small></td>
+            <td>${r.date}</td>
+            <td>${fmtCell(r.arrivee)}</td>
+            <td>${fmtCell(r.depart)}</td>
+            <td>${brutCell}</td>
+            <td>${depCell}</td>
+            <td>${netCell}</td>
+            <td><small>${r.commentText || ''}</small></td>
+            <td class="text-nowrap">
+                ${r.arrivee ? `<button class="btn btn-xs btn-outline-success me-1" title="Signer arrivée" onclick="signFromAdmin(${r.collaboratorId},'${r.date}','arrivee')"><i class="fas fa-pen"></i></button>` : ''}
+                ${r.depart ? `<button class="btn btn-xs btn-outline-danger me-1" title="Signer départ" onclick="signFromAdmin(${r.collaboratorId},'${r.date}','depart')"><i class="fas fa-pen"></i></button>` : ''}
+                ${r.arrivee ? `<button class="btn btn-xs btn-outline-warning me-1" title="Modifier arrivée" onclick="editPointage('${r.arrivee.id}')"><i class="fas fa-edit"></i></button>` : ''}
+                ${r.depart ? `<button class="btn btn-xs btn-outline-warning me-1" title="Modifier départ" onclick="editPointage('${r.depart.id}')"><i class="fas fa-edit"></i></button>` : ''}
+                ${r.arrivee ? `<button class="btn btn-xs btn-outline-danger" title="Supprimer" onclick="deletePointage('${r.arrivee.id}')"><i class="fas fa-trash"></i></button>` : ''}
+            </td>
+        </tr>`;
+    });
+
+    html += `</tbody></table></div>`;
+    document.getElementById('tabPointages').innerHTML = html;
+}
+
+// Export Excel groupé avec temps net
+function exportPointagesGroupes() {
+    const pairs = {};
+    pointages.forEach(p => {
+        const key = `${p.collaboratorId}_${p.date}`;
+        if (!pairs[key]) pairs[key] = { collaboratorId: p.collaboratorId, date: p.date, arrivee: null, depart: null };
+        if (p.type === 'arrivee') pairs[key].arrivee = p;
+        else if (p.type === 'depart') pairs[key].depart = p;
+    });
+
+    const data = Object.values(pairs)
+        .sort((a,b) => b.date.localeCompare(a.date))
+        .map(r => {
+            const c = collaborators.find(co => co.id === r.collaboratorId);
+            const h = computeHeuresNettes(r.collaboratorId, r.date);
+            const depMin = h ? Math.round(h.depassement * 60) : 0;
+            return {
+                'Collaborateur': c?.name || '?',
+                'Département': c?.department || '—',
+                'Date': r.date,
+                'Arrivée': r.arrivee?.time || '—',
+                'Arrivée signée': r.arrivee?.signe ? 'Oui' : 'Non',
+                'Départ': r.depart?.time || '—',
+                'Départ signé': r.depart?.signe ? 'Oui' : 'Non',
+                'Temps brut': h ? formatHeures(h.brutes) : '—',
+                'Dépassement pause (min)': depMin,
+                'Temps net': h ? formatHeures(h.nettes) : '—'
+            };
+        });
+
+    if (data.length === 0) return alert('Aucune donnée à exporter.');
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(data);
+    ws['!cols'] = [18,14,12,8,14,8,12,12,22,12].map(w => ({wch: w}));
+    XLSX.utils.book_append_sheet(wb, ws, 'Pointages');
+    XLSX.writeFile(wb, `pointages_${getTodayStr()}.xlsx`);
+}
+async function signFromAdmin(collabId, date, type) {
+    const collab = collaborators.find(c => c.id === collabId);
+    if (!collab) return;
+    showPinPad(async pin => {
+        if (collab.pin !== pin) { alert('PIN incorrect'); return false; }
+        if (!collab.totpSecret) { alert('TOTP non configuré'); return false; }
+        showTotpVerification(async token => {
+            if (verifyTotp(collabId, token)) {
+                await recordSignature(collabId, date, type);
+                await loadAllData();
+                renderPointages();
+                return true;
+            } else { alert('Code TOTP invalide'); return false; }
+        });
+        return true;
+    });
+}
+async function recordSignature(collaboratorId, date, type) {
+    const existing = pointages.find(p => p.collaboratorId === collaboratorId && p.date === date && p.type === type);
+    const now = new Date().toTimeString().slice(0,5);
+    if (existing) {
+        existing.time = now;
+        existing.signe = true;
+        await pointagesColl.doc(existing.id).update({ time: now, signe: true });
+    } else {
+        const newId = (await getNextId('pointage')).toString();
+        const newP = { id: newId, collaboratorId, date, type, time: now, signe: true };
+        await pointagesColl.doc(newId).set(newP);
+    }
+}
+function showAddPointageModal() {
+    const today = new Date().toISOString().split('T')[0];
+    const now = new Date().toTimeString().slice(0,5);
+    const html = `<select id="ptCollab" class="form-select">${collaborators.map(c => `<option value="${c.id}">${c.name}</option>`).join('')}</select>
+    <input id="ptDate" type="date" class="form-control mt-2" value="${today}">
+    <select id="ptType" class="form-select mt-2"><option value="arrivee">Arrivée</option><option value="depart">Départ</option></select>
+    <input id="ptTime" type="time" class="form-control mt-2" value="${now}">
+    <button class="btn btn-primary mt-2" onclick="addPointageFromModal()">Enregistrer</button>`;
+    showModal('Nouveau pointage', html);
+}
+async function addPointageFromModal() {
+    const collabId = parseInt(document.getElementById('ptCollab').value);
+    const date = document.getElementById('ptDate').value;
+    const type = document.getElementById('ptType').value;
+    const time = document.getElementById('ptTime').value;
+    if (!date || !time) return;
+    const newId = (await getNextId('pointage')).toString();
+    const pointage = { id: newId, collaboratorId: collabId, date, type, time, signe: false };
+    await pointagesColl.doc(newId).set(pointage);
+    await loadAllData();
+    closeModal();
+    renderPointages();
+}
+async function editPointage(id) {
+    const p = pointages.find(p => p.id === id);
+    if (!p) return;
+    const html = `<input id="editDate" type="date" class="form-control" value="${p.date}">
+    <select id="editType" class="form-select mt-2"><option value="arrivee" ${p.type==='arrivee'?'selected':''}>Arrivée</option><option value="depart" ${p.type==='depart'?'selected':''}>Départ</option></select>
+    <input id="editTime" type="time" class="form-control mt-2" value="${p.time}">
+    <button class="btn btn-primary mt-2" onclick="updatePointage('${id}')">Modifier</button>`;
+    showModal('Modifier pointage', html);
+}
+async function updatePointage(id) {
+    const newDate = document.getElementById('editDate').value;
+    const newType = document.getElementById('editType').value;
+    const newTime = document.getElementById('editTime').value;
+    await pointagesColl.doc(id).update({ date: newDate, type: newType, time: newTime });
+    await loadAllData();
+    closeModal();
+    renderPointages();
+}
+async function deletePointage(id) {
+    if (!confirm('Supprimer ?')) return;
+    await pointagesColl.doc(id).delete();
+    await loadAllData();
+    renderPointages();
+}
+function exportFilteredExcel() { exportPointagesGroupes(); }
+
+// Export Excel des pauses (avec dépassements)
+function exportPausesExcel() {
+    const today = getTodayStr();
+    const filterDate = document.getElementById('pauseExportDate')?.value || today;
+    const pausesDuJour = pauses.filter(p => p.date === filterDate);
+
+    if (pausesDuJour.length === 0) return alert('Aucune pause à exporter pour cette date.');
+
+    const data = [];
+    collaborators.forEach(c => {
+        const cp = pausesDuJour.filter(p => p.collaboratorId === c.id);
+        if (cp.length === 0) return;
+        const h = computeHeuresNettes(c.id, filterDate);
+        ['matin','dejeuner','aprem'].forEach(type => {
+            const p = cp.find(p => p.type === type);
+            const cfg = PAUSE_CONFIG[type];
+            if (!p) return;
+            let dureeReelle = '—', depMin = 0;
+            if (p.debut && p.fin) {
+                const [h1,m1] = p.debut.split(':').map(Number);
+                const [h2,m2] = p.fin.split(':').map(Number);
+                const mins = Math.round(((h2+m2/60)-(h1+m1/60))*60);
+                dureeReelle = `${mins} min`;
+                depMin = Math.max(0, mins - cfg.duree);
+            }
+            data.push({
+                'Collaborateur': c.name,
+                'Département': c.department || '—',
+                'Date': filterDate,
+                'Type de pause': cfg.label,
+                'Durée autorisée (min)': cfg.duree,
+                'Début': p.debut || '—',
+                'Fin': p.fin || 'En cours',
+                'Durée réelle': dureeReelle,
+                'Dépassement (min)': depMin > 0 ? depMin : 0,
+                'Dépassement': p.depassement ? 'Oui' : 'Non'
+            });
+        });
+    });
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'Pauses');
+    XLSX.writeFile(wb, `pauses_${filterDate}.xlsx`);
+}
+
+// Export rapport complet : pointages + pauses + heures nettes (toute la période)
+function exportRapportCompletExcel() {
+    // Récupérer toutes les dates uniques
+    const dates = [...new Set(pointages.map(p => p.date))].sort();
+    const data = [];
+
+    collaborators.forEach(c => {
+        dates.forEach(date => {
+            const arr = pointages.find(p => p.collaboratorId === c.id && p.date === date && p.type === 'arrivee');
+            const dep = pointages.find(p => p.collaboratorId === c.id && p.date === date && p.type === 'depart');
+            if (!arr && !dep) return; // pas de données ce jour
+            const h = computeHeuresNettes(c.id, date);
+            const collabPauses = pauses.filter(p => p.collaboratorId === c.id && p.date === date);
+            const depTotalMin = h ? Math.round(h.depassement * 60) : 0;
+
+            // Une pause par type
+            const pauseMatin = collabPauses.find(p => p.type === 'matin');
+            const pauseDej = collabPauses.find(p => p.type === 'dejeuner');
+            const pauseAprem = collabPauses.find(p => p.type === 'aprem');
+            const fmtPause = p => p ? (p.fin ? `${p.debut}→${p.fin}${p.depassement?' ⚠':''}` : `${p.debut}→(en cours)`) : '—';
+
+            data.push({
+                'Collaborateur': c.name,
+                'Département': c.department || '—',
+                'Date': date,
+                'Arrivée': arr ? arr.time : '—',
+                'Départ': dep ? dep.time : '—',
+                'Heures brutes': h ? formatHeures(h.brutes) : '—',
+                'Dépassements pause (min)': depTotalMin,
+                'Heures nettes': h ? formatHeures(h.nettes) : '—',
+                '☕ Pause matin': fmtPause(pauseMatin),
+                '🍽 Pause déjeuner': fmtPause(pauseDej),
+                '🧃 Pause après-midi': fmtPause(pauseAprem),
+                'Nb dépassements': collabPauses.filter(p => p.depassement).length
+            });
+        });
+    });
+
+    if (data.length === 0) return alert('Aucune donnée à exporter.');
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(data);
+    // Largeur des colonnes
+    ws['!cols'] = [20,14,12,8,8,14,22,14,22,22,22,16].map(w => ({wch: w}));
+    XLSX.utils.book_append_sheet(wb, ws, 'Rapport complet');
+    XLSX.writeFile(wb, `rapport_complet_${getTodayStr()}.xlsx`);
+}
+
+function computeHours(t1, t2) {
+    const [h1,m1] = t1.split(':').map(Number);
+    const [h2,m2] = t2.split(':').map(Number);
+    const diff = (h2 + m2/60) - (h1 + m1/60);
+    return diff > 0 ? diff.toFixed(2)+'h' : 'Erreur';
+}
+
+// Retourne les minutes de dépassement de pause pour un collaborateur à une date donnée
+function getDepassementMinutes(collabId, date) {
+    const collabPauses = pauses.filter(p => p.collaboratorId === collabId && p.date === date && p.debut && p.fin);
+    let totalDep = 0;
+    collabPauses.forEach(p => {
+        const cfg = PAUSE_CONFIG[p.type];
+        if (!cfg) return;
+        const [h1,m1] = p.debut.split(':').map(Number);
+        const [h2,m2] = p.fin.split(':').map(Number);
+        const dureeReelle = (h2 + m2/60) - (h1 + m1/60);
+        const dureeMax = cfg.duree / 60;
+        const dep = dureeReelle - dureeMax;
+        if (dep > 0) totalDep += dep; // en heures
+    });
+    return totalDep; // en heures
+}
+
+// Calcule les heures brutes et nettes (brutes - dépassements) pour un collab à une date
+function computeHeuresNettes(collabId, date) {
+    const arr = pointages.find(p => p.collaboratorId === collabId && p.date === date && p.type === 'arrivee');
+    const dep = pointages.find(p => p.collaboratorId === collabId && p.date === date && p.type === 'depart');
+    if (!arr || !dep) return null;
+    const [h1,m1] = arr.time.split(':').map(Number);
+    const [h2,m2] = dep.time.split(':').map(Number);
+    const brutes = (h2 + m2/60) - (h1 + m1/60);
+    if (brutes <= 0) return null;
+    const depassement = getDepassementMinutes(collabId, date); // en heures
+    const nettes = brutes - depassement;
+    return { brutes, nettes, depassement, arrTime: arr.time, depTime: dep.time };
+}
+
+function formatHeures(h) {
+    if (h === null || h === undefined) return '—';
+    const total = Math.abs(h);
+    const hh = Math.floor(total);
+    const mm = Math.round((total - hh) * 60);
+    return `${hh}h${mm.toString().padStart(2,'0')}`;
+}
+async function signPointage(type) {
+    const collab = collaborators.find(c => c.id === currentUser.id);
+    showPinPad(async pin => {
+        if (collab.pin !== pin) { alert('PIN incorrect'); return false; }
+        if (!collab.totpSecret) { alert('Authentification non configurée. Contactez l\'admin.'); return false; }
+        showTotpVerification(async token => {
+            if (verifyTotp(currentUser.id, token)) {
+                await recordSignature(currentUser.id, new Date().toISOString().split('T')[0], type);
+                await loadAllData();
+                await renderCollabDashboard();
+                return true;
+            } else { alert('Code invalide'); return false; }
+        });
+        return true;
+    });
+}
+
+// Absences (version simplifiée mais fonctionnelle)
+function renderAbsences() {
+    let html = `<div class="d-flex justify-content-between"><h5>Absences</h5><button class="btn btn-primary btn-sm" onclick="showAddAbsenceModal()">Déclarer</button></div>
+    <table class="table"><thead><tr><th>Collaborateur</th><th>Début</th><th>Fin</th><th>Type</th><th>Motif</th><th></th></tr></thead><tbody>`;
+    absences.forEach(a => {
+        const c = collaborators.find(c => c.id === a.collaboratorId);
+        html += `<tr><td>${c?.name || '?'}</td><td>${a.startDate}</td><td>${a.endDate}</td><td>${a.type}</td><td>${a.reason || ''}</td>
+        <td><button class="btn btn-sm btn-danger" onclick="deleteAbsence('${a.id}')">Supprimer</button></td></tr>`;
+    });
+    html += `</tbody></table>`;
+    document.getElementById('tabAbsences').innerHTML = html;
+}
+function showAddAbsenceModal() {
+    const options = collaborators.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+    const html = `<select id="absCollab" class="form-select">${options}</select>
+    <input id="absStart" type="date" class="form-control mt-2" value="${new Date().toISOString().split('T')[0]}">
+    <input id="absEnd" type="date" class="form-control mt-2" value="${new Date().toISOString().split('T')[0]}">
+    <select id="absType" class="form-select mt-2"><option>Congé payé</option><option>Maladie</option><option>Autre</option></select>
+    <input id="absReason" class="form-control mt-2" placeholder="Motif">
+    <button class="btn btn-primary mt-2" onclick="addAbsenceFromModal()">Enregistrer</button>`;
+    showModal('Nouvelle absence', html);
+}
+async function addAbsenceFromModal() {
+    const newId = (await getNextId('absence')).toString();
+    const absence = {
+        id: newId,
+        collaboratorId: parseInt(document.getElementById('absCollab').value),
+        startDate: document.getElementById('absStart').value,
+        endDate: document.getElementById('absEnd').value,
+        type: document.getElementById('absType').value,
+        reason: document.getElementById('absReason').value
+    };
+    await absencesColl.doc(newId).set(absence);
+    await loadAllData();
+    closeModal();
+    renderAbsences();
+    renderDashboard();
+}
+async function deleteAbsence(id) {
+    if (!confirm('Supprimer ?')) return;
+    await absencesColl.doc(id).delete();
+    await loadAllData();
+    renderAbsences();
+    renderDashboard();
+}
+
+// Commentaires
+function renderCommentaires() {
+    const today = new Date().toISOString().split('T')[0];
+    let html = `<h5>Commentaires du jour</h5>`;
+    collaborators.forEach(c => {
+        const com = comments.find(co => co.collaboratorId === c.id && co.date === today);
+        html += `<div class="card p-2 mb-2"><strong>${c.name}</strong><div class="input-group">
+        <input type="text" class="form-control form-control-sm" id="com_${c.id}" value="${com ? com.text : ''}">
+        <button class="btn btn-sm btn-outline-primary" onclick="saveComment(${c.id})">Enregistrer</button>
+        <button class="btn btn-sm btn-outline-danger" onclick="deleteComment(${c.id})">Effacer</button></div></div>`;
+    });
+    document.getElementById('tabCommentaires').innerHTML = html;
+}
+async function saveComment(collabId) {
+    const text = document.getElementById(`com_${collabId}`).value.trim();
+    const today = new Date().toISOString().split('T')[0];
+    const existing = comments.find(c => c.collaboratorId === collabId && c.date === today);
+    if (existing) {
+        if (text === '') await commentsColl.doc(existing.id).delete();
+        else await commentsColl.doc(existing.id).update({ text });
+    } else if (text) {
+        const newId = (await getNextId('comment')).toString();
+        await commentsColl.doc(newId).set({ id: newId, collaboratorId: collabId, date: today, text });
+    }
+    await loadAllData();
+    renderCommentaires();
+}
+async function deleteComment(collabId) {
+    const today = new Date().toISOString().split('T')[0];
+    const existing = comments.find(c => c.collaboratorId === collabId && c.date === today);
+    if (existing) await commentsColl.doc(existing.id).delete();
+    await loadAllData();
+    renderCommentaires();
+}
+
+// Rapports (chart)
+function renderRapports() {
+    const today = new Date().toISOString().split('T')[0];
+    const deptMap = {};
+    collaborators.forEach(c => {
+        if (!deptMap[c.department]) deptMap[c.department] = { total: 0, presents: 0 };
+        deptMap[c.department].total++;
+        const hasArrival = pointages.some(p => p.collaboratorId === c.id && p.date === today && p.type === 'arrivee');
+        const absent = absences.some(a => a.collaboratorId === c.id && a.startDate <= today && a.endDate >= today);
+        if (hasArrival && !absent) deptMap[c.department].presents++;
+    });
+    const deptLabels = Object.keys(deptMap);
+    const deptRates = deptLabels.map(d => deptMap[d].total ? Math.round(deptMap[d].presents / deptMap[d].total * 100) : 0);
+    const since = new Date(); since.setDate(since.getDate() - 30);
+    const recentAbs = absences.filter(a => new Date(a.startDate) >= since);
+    const typeCount = {};
+    recentAbs.forEach(a => typeCount[a.type] = (typeCount[a.type] || 0) + 1);
+    const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - weekStart.getDay() + 1);
+    const hoursMap = {}; // heures nettes par collab cette semaine
+    const hoursGrossMap = {};
+    pointages.forEach(p => {
+        if (new Date(p.date) >= weekStart && p.type === 'arrivee' && p.signe) {
+            const h = computeHeuresNettes(p.collaboratorId, p.date);
+            if (h) {
+                hoursMap[p.collaboratorId] = (hoursMap[p.collaboratorId] || 0) + h.nettes;
+                hoursGrossMap[p.collaboratorId] = (hoursGrossMap[p.collaboratorId] || 0) + h.brutes;
+            }
+        }
+    });
+    const hourLabels = collaborators.filter(c => hoursMap[c.id]).map(c => c.name);
+    const hourDataNet = collaborators.filter(c => hoursMap[c.id]).map(c => +hoursMap[c.id].toFixed(2));
+    const hourDataGross = collaborators.filter(c => hoursMap[c.id]).map(c => +hoursGrossMap[c.id].toFixed(2));
+    document.getElementById('tabRapports').innerHTML = `
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5>Rapports</h5>
+        <button class="btn btn-success btn-sm" onclick="exportRapportCompletExcel()"><i class="fas fa-file-excel"></i> Export rapport complet</button>
+    </div>
+    <div class="row"><div class="col-md-6"><canvas id="chartPresence"></canvas></div><div class="col-md-6"><canvas id="chartAbsences"></canvas></div></div>
+    <div class="mt-3"><canvas id="chartHours"></canvas></div>`;
+    new Chart(document.getElementById('chartPresence'), { type: 'bar', data: { labels: deptLabels, datasets: [{ label: 'Taux présence (%)', data: deptRates, backgroundColor: '#0d6efd' }] } });
+    new Chart(document.getElementById('chartAbsences'), { type: 'pie', data: { labels: Object.keys(typeCount), datasets: [{ data: Object.values(typeCount) }] } });
+    new Chart(document.getElementById('chartHours'), { type: 'bar', data: {
+        labels: hourLabels,
+        datasets: [
+            { label: 'Heures brutes (semaine)', data: hourDataGross, backgroundColor: 'rgba(13,110,253,0.3)', borderColor: '#0d6efd', borderWidth: 1 },
+            { label: 'Heures nettes (−dépassements)', data: hourDataNet, backgroundColor: 'rgba(25,135,84,0.7)', borderColor: '#198754', borderWidth: 1 }
+        ]
+    }, options: { plugins: { tooltip: { callbacks: { label: ctx => `${ctx.dataset.label}: ${ctx.parsed.y}h` } } } } });
+}
+
+// Paramètres
+async function renderParametres() {
+    const themeDoc = await settingsColl.doc('theme').get();
+    const securityDoc = await settingsColl.doc('securityMode').get();
+    const adminDoc = await settingsColl.doc('admin').get();
+    const savedTheme = themeDoc.exists ? themeDoc.data().value : 'light';
+    const securityMode = securityDoc.exists ? securityDoc.data().mode : 'totp';
+    const adminEmail = adminDoc.exists ? adminDoc.data().email || '' : '';
+    let html = `<h5>Paramètres</h5>
+    <div class="card p-3 mb-3"><h6>Thème</h6><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="themeSwitch" ${savedTheme === 'dark' ? 'checked' : ''} onchange="toggleTheme()"><label>Mode sombre</label></div></div>
+    <div class="card p-3 mb-3"><h6>Mot de passe admin</h6><div class="input-group"><input type="password" id="oldPassword" placeholder="Ancien" class="form-control"><input type="password" id="newPassword" placeholder="Nouveau" class="form-control"><button class="btn btn-primary" onclick="changeAdminPassword()">Modifier</button></div></div>
+    <div class="card p-3 mb-3">
+        <h6><i class="fas fa-envelope me-1 text-primary"></i>Email admin (récupération mot de passe)</h6>
+        <div class="input-group">
+            <input type="email" id="adminEmailInput" class="form-control" placeholder="votre@email.com" value="${adminEmail}">
+            <button class="btn btn-outline-primary" onclick="saveAdminEmail()">Enregistrer</button>
+        </div>
+        <small class="text-muted">Cet email sera utilisé pour recevoir le code de réinitialisation via votre client mail.</small>
+    </div>
+    <div class="card p-3 mb-3"><h6>Mode sécurité</h6><select id="securityModeSelect" class="form-select" onchange="changeSecurityMode()"><option value="none" ${securityMode==='none'?'selected':''}>Aucun</option><option value="totp" ${securityMode==='totp'?'selected':''}>TOTP (Google Auth)</option><option value="sms" ${securityMode==='sms'?'selected':''}>SMS</option></select></div>
+    <div class="card p-3"><h6>Codes PIN</h6><table class="table"><thead><tr><th>Collaborateur</th><th>Nouveau PIN</th><th></th></tr></thead><tbody>`;
+    collaborators.forEach(c => {
+        html += `<tr><td>${c.name}</td><td><input type="password" class="form-control form-control-sm" id="pin_${c.id}" maxlength="4" placeholder="4 chiffres"></td>
+        <td><button class="btn btn-sm btn-warning" onclick="changeCollabPinFromParams(${c.id})">Modifier</button></td></tr>`;
+    });
+    html += `</tbody></table></div>`;
+    document.getElementById('tabParametres').innerHTML = html;
+}
+async function toggleTheme() {
+    const isDark = document.getElementById('themeSwitch').checked;
+    document.body.classList.toggle('dark', isDark);
+    await settingsColl.doc('theme').set({ value: isDark ? 'dark' : 'light' });
+}
+async function changeAdminPassword() {
+    const old = document.getElementById('oldPassword').value;
+    const newPwd = document.getElementById('newPassword').value;
+    const adminDoc = await settingsColl.doc('admin').get();
+    if (adminDoc.exists && adminDoc.data().password !== old) return alert('Ancien mot de passe incorrect');
+    if (!newPwd || newPwd.length < 4) return alert('4 caractères minimum');
+    await settingsColl.doc('admin').update({ password: newPwd });
+    alert('Mot de passe admin modifié');
+    document.getElementById('oldPassword').value = '';
+    document.getElementById('newPassword').value = '';
+}
+async function saveAdminEmail() {
+    const email = document.getElementById('adminEmailInput').value.trim();
+    if (!email || !email.includes('@')) return alert('Email invalide');
+    await settingsColl.doc('admin').update({ email });
+    alert('Email admin enregistré');
+}
+async function changeSecurityMode() {
+    const mode = document.getElementById('securityModeSelect').value;
+    await settingsColl.doc('securityMode').set({ mode });
+    alert('Mode sécurité mis à jour');
+}
+async function changeCollabPinFromParams(id) {
+    const newPin = document.getElementById(`pin_${id}`).value.trim();
+    if (!/^\d{4}$/.test(newPin)) return alert('PIN invalide');
+    await collabsColl.doc(id.toString()).update({ pin: newPin });
+    await loadAllData();
+    alert('PIN modifié');
+    renderParametres();
+}
+
+// ==================== ACTUALISATION GLOBALE ====================
+async function refreshAllTabs() {
+    const btn = document.getElementById('btnRefreshAll');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-sync-alt fa-spin me-1"></i> Actualisation...';
+    await loadAllData();
+    await renderAllAdminTabs();
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fas fa-sync-alt me-1"></i> Actualiser';
+}
+
+// ==================== RÉINITIALISATION MDP ADMIN PAR EMAIL ====================
+async function showResetPasswordModal() {
+    const doc = await settingsColl.doc('admin').get();
+    const adminEmail = doc.exists ? doc.data().email || '' : '';
+    showModal('Réinitialiser le mot de passe admin', `
+        <div id="resetStep1">
+            <p class="text-muted small">Un code temporaire sera généré. Vous devrez l'envoyer à vous-même par email.</p>
+            ${adminEmail
+                ? `<div class="alert alert-info py-2 small">Email configuré : <strong>${adminEmail.replace(/(.{2}).+(@.+)/, '$1***$2')}</strong></div>
+                   <button class="btn btn-primary w-100" onclick="generateAndSendResetCode('${adminEmail}')">
+                       <i class="fas fa-envelope me-1"></i> Générer et envoyer le code
+                   </button>`
+                : `<div class="alert alert-warning small">Aucun email admin configuré.<br>Allez dans <strong>Paramètres → Email admin</strong>.</div>`
+            }
+        </div>
+        <div id="resetStep2" class="d-none mt-2">
+            <div class="alert alert-success py-2 small"><i class="fas fa-check-circle me-1"></i>Votre client email va s'ouvrir avec le code. Notez-le puis revenez ici.</div>
+            <input type="text" id="resetCodeInput" class="form-control mb-2" placeholder="Entrez le code reçu (6 chiffres)" maxlength="6" style="letter-spacing:4px;font-size:1.2rem;text-align:center">
+            <input type="password" id="resetNewPwd" class="form-control mb-2" placeholder="Nouveau mot de passe">
+            <input type="password" id="resetNewPwd2" class="form-control mb-2" placeholder="Confirmer le nouveau mot de passe">
+            <button class="btn btn-success w-100" onclick="confirmResetCode()"><i class="fas fa-lock me-1"></i>Valider</button>
+        </div>
+    `);
+}
+
+let _resetCode = null;
+let _resetExpiry = null;
+
+function generateAndSendResetCode(email) {
+    _resetCode = Math.floor(100000 + Math.random() * 900000).toString();
+    _resetExpiry = Date.now() + 10 * 60 * 1000; // 10 minutes
+    const subject = encodeURIComponent('SOFTCALL – Code de réinitialisation');
+    const body = encodeURIComponent(
+        `Bonjour,\n\nVotre code de réinitialisation SOFTCALL est :\n\n    ${_resetCode}\n\nCe code est valable 10 minutes.\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet email.`
+    );
+    window.open(`mailto:${email}?subject=${subject}&body=${body}`, '_blank');
+    document.getElementById('resetStep1').classList.add('d-none');
+    document.getElementById('resetStep2').classList.remove('d-none');
+}
+
+async function confirmResetCode() {
+    const code = document.getElementById('resetCodeInput').value.trim();
+    const pwd = document.getElementById('resetNewPwd').value;
+    const pwd2 = document.getElementById('resetNewPwd2').value;
+    if (Date.now() > _resetExpiry) { _resetCode = null; return alert('Code expiré (10 min). Recommencez.'); }
+    if (code !== _resetCode) return alert('Code incorrect.');
+    if (!pwd || pwd.length < 4) return alert('4 caractères minimum.');
+    if (pwd !== pwd2) return alert('Les mots de passe ne correspondent pas.');
+    await settingsColl.doc('admin').update({ password: pwd });
+    _resetCode = null;
+    closeModal();
+    alert('✅ Mot de passe réinitialisé ! Connectez-vous avec votre nouveau mot de passe.');
+}
+
+
+// ==================== GESTION DES PAUSES ====================
+// Types de pause: 'matin' (15 min), 'dejeuner' (45 min), 'aprem' (15 min)
+const PAUSE_CONFIG = {
+    matin:    { label: 'Pause matin',    duree: 15,  icon: '☕', color: '#fd7e14' },
+    dejeuner: { label: 'Pause déjeuner', duree: 45,  icon: '🍽️', color: '#0d6efd' },
+    aprem:    { label: 'Pause après-midi', duree: 15, icon: '🧃', color: '#6f42c1' }
+};
+
+function getTodayStr() { return new Date().toISOString().split('T')[0]; }
+
+function getNowStr() { return new Date().toTimeString().slice(0,5); }
+
+function getCollabPausesToday(collabId) {
+    const today = getTodayStr();
+    return pauses.filter(p => p.collaboratorId === collabId && p.date === today);
+}
+
+function getPauseEnCours(collabId) {
+    return getCollabPausesToday(collabId).find(p => p.debut && !p.fin);
+}
+
+function getPauseUtilisee(collabId, type) {
+    return getCollabPausesToday(collabId).find(p => p.type === type);
+}
+
+function minutesSince(timeStr) {
+    const now = new Date();
+    const [h, m] = timeStr.split(':').map(Number);
+    const start = new Date(); start.setHours(h, m, 0, 0);
+    return (now - start) / 60000;
+}
+
+function formatDuration(minutes) {
+    const m = Math.floor(Math.abs(minutes));
+    if (m < 60) return `${m}min`;
+    return `${Math.floor(m/60)}h${(m%60).toString().padStart(2,'0')}`;
+}
+
+// Démarrer une pause (collaborateur)
+async function demarrerPause(type) {
+    const collab = collaborators.find(c => c.id === currentUser.id);
+    const today = getTodayStr();
+    // Vérifications
+    if (getPauseEnCours(currentUser.id)) return alert('Vous avez déjà une pause en cours.');
+    if (getPauseUtilisee(currentUser.id, type)) return alert(`Pause ${PAUSE_CONFIG[type].label} déjà utilisée aujourd'hui.`);
+    // Vérifier arrivée signée
+    const arrival = pointages.find(p => p.collaboratorId === currentUser.id && p.date === today && p.type === 'arrivee' && p.signe);
+    if (!arrival) return alert('Vous devez d\'abord signer votre arrivée.');
+
+    showPinPad(async pin => {
+        if (collab.pin !== pin) { alert('PIN incorrect'); return false; }
+        const newId = `pause_${currentUser.id}_${today}_${type}`;
+        const debut = getNowStr();
+        await pausesColl.doc(newId).set({
+            id: newId, collaboratorId: currentUser.id,
+            date: today, type, debut, fin: null, depassement: false
+        });
+        await loadAllData();
+        await renderCollabDashboard();
+        return true;
+    });
+}
+
+// Terminer une pause (collaborateur)
+async function terminerPause() {
+    const collab = collaborators.find(c => c.id === currentUser.id);
+    const en_cours = getPauseEnCours(currentUser.id);
+    if (!en_cours) return alert('Aucune pause en cours.');
+
+    showPinPad(async pin => {
+        if (collab.pin !== pin) { alert('PIN incorrect'); return false; }
+        const fin = getNowStr();
+        const dureeReelle = minutesSince(en_cours.debut);
+        const dureeMax = PAUSE_CONFIG[en_cours.type].duree;
+        const depassement = dureeReelle > dureeMax;
+        await pausesColl.doc(en_cours.id).update({ fin, depassement });
+        await loadAllData();
+        await renderCollabDashboard();
+        return true;
+    });
+}
+
+// ==================== DASHBOARD COLLABORATEUR AVEC PAUSES ====================
+async function renderCollabDashboard() {
+    try {
+        const collab = collaborators.find(c => c.id === currentUser.id);
+        if (!collab) {
+            document.getElementById('collabDashboard').innerHTML = `<div class="alert alert-danger">Collaborateur introuvable. Veuillez vous reconnecter.</div>`;
+            return;
+        }
+        const today = getTodayStr();
+        const mesPointages = pointages.filter(p => p.collaboratorId === currentUser.id);
+        const arrival = mesPointages.find(p => p.date === today && p.type === 'arrivee');
+        const departure = mesPointages.find(p => p.date === today && p.type === 'depart');
+        const heures = computeHeuresNettes(currentUser.id, today);
+        const comment = comments.find(c => c.collaboratorId === currentUser.id && c.date === today);
+        const pauseEnCours = getPauseEnCours(currentUser.id);
+
+        let heuresHtml = '—';
+        if (heures) {
+            const depMin = Math.round(heures.depassement * 60);
+            heuresHtml = `<strong>${formatHeures(heures.nettes)}</strong> <small class="text-muted">(brut ${formatHeures(heures.brutes)}`;
+            if (depMin > 0) heuresHtml += ` − <span class="text-danger">${depMin}min dépassement</span>`;
+            heuresHtml += ')</small>';
+        }
+
+    // Statut de chaque pause
+    const pauseStatuts = Object.entries(PAUSE_CONFIG).map(([type, cfg]) => {
+        const p = getPauseUtilisee(currentUser.id, type);
+        if (!p) return { type, cfg, statut: 'dispo' };
+        if (p.debut && !p.fin) return { type, cfg, statut: 'en_cours', pause: p };
+        if (p.depassement) return { type, cfg, statut: 'depasse', pause: p };
+        return { type, cfg, statut: 'termine', pause: p };
+    });
+
+    let pauseHtml = '<div class="mt-3"><h6>Pauses du jour</h6><div class="d-flex flex-wrap gap-2 mb-2">';
+    pauseStatuts.forEach(({type, cfg, statut, pause}) => {
+        let badge = '', btn = '';
+        if (statut === 'dispo') {
+            badge = `<span class="pause-badge pause-dispo">Disponible</span>`;
+            const disabled = (pauseEnCours || !arrival?.signe || departure?.signe) ? 'disabled' : '';
+            btn = `<button class="btn btn-sm btn-outline-secondary ms-1" ${disabled} onclick="demarrerPause('${type}')">Démarrer</button>`;
+        } else if (statut === 'en_cours') {
+            const elapsed = minutesSince(pause.debut);
+            const over = elapsed > cfg.duree;
+            badge = `<span class="pause-badge ${over ? 'pause-depasse' : 'pause-en-cours'}" id="collabBadge_${type}">
+                En cours – <span id="collabTimer_${type}" class="timer-live">...</span></span>`;
+            btn = `<button class="btn btn-sm btn-warning ms-1" onclick="terminerPause()">Terminer</button>`;
+        } else if (statut === 'termine') {
+            const duree = computeHours(pause.debut, pause.fin).replace('h',':').replace('Erreur','?') ;
+            badge = `<span class="pause-badge pause-termine">Terminée ${pause.debut}→${pause.fin}</span>`;
+        } else if (statut === 'depasse') {
+            badge = `<span class="pause-badge pause-depasse">⚠ Dépassée ${pause.debut}→${pause.fin}</span>`;
+        }
+        pauseHtml += `<div class="d-flex align-items-center border rounded p-2 mb-1 w-100">
+            <span style="font-size:1.2rem;margin-right:8px">${cfg.icon}</span>
+            <div class="flex-grow-1"><strong>${cfg.label}</strong> <small class="text-muted">(${cfg.duree} min)</small><br>${badge}</div>
+            ${btn}</div>`;
+    });
+    pauseHtml += '</div></div>';
+
+    document.getElementById('collabDashboard').innerHTML = `
+        <h4>Bonjour ${collab.name}</h4>
+        ${comment ? `<div class="alert alert-warning">📝 ${comment.text}</div>` : ''}
+        <table class="table"><tr><th>Statut</th><td>${arrival ? 'Présent' : 'Absent'}</td></tr>
+        <tr><th>Arrivée</th><td>${arrival ? arrival.time + (arrival.signe ? ' ✓' : ' ⌛') : '—'}</td></tr>
+        <tr><th>Départ</th><td>${departure ? departure.time + (departure.signe ? ' ✓' : ' ⌛') : '—'}</td></tr>
+        <tr><th>Heures réelles</th><td>${heuresHtml}</td></tr></table>
+        <div class="d-grid gap-2 mb-2">
+            <button class="btn btn-success btn-lg" onclick="signPointage('arrivee')" ${arrival?.signe ? 'disabled' : ''}>Signer arrivée</button>
+            <button class="btn btn-danger btn-lg" onclick="signPointage('depart')" ${departure?.signe ? 'disabled' : ''}>Signer départ</button>
+        </div>
+        ${pauseHtml}`;
+
+        // Démarrer les timers live pour les pauses en cours
+        pauseStatuts.filter(s => s.statut === 'en_cours').forEach(({type, cfg, pause}) => {
+            startCollabPauseTimer(type, cfg.duree, pause.debut);
+        });
+    } catch(e) {
+        console.error('renderCollabDashboard error:', e);
+        document.getElementById('collabDashboard').innerHTML = `<div class="alert alert-danger">Erreur de chargement. Veuillez rafraîchir la page.<br><small>${e.message}</small></div>`;
+    }
+}
+
+function startCollabPauseTimer(type, dureeMax, debut) {
+    const el = document.getElementById(`collabTimer_${type}`);
+    const badge = document.getElementById(`collabBadge_${type}`);
+    if (!el) return;
+    const update = () => {
+        const elapsed = minutesSince(debut);
+        const reste = dureeMax - elapsed;
+        if (!document.getElementById(`collabTimer_${type}`)) return;
+        if (reste > 0) {
+            el.textContent = `${Math.floor(elapsed)}min / ${Math.ceil(reste)}min restantes`;
+            if (badge) { badge.className = 'pause-badge pause-en-cours'; }
+        } else {
+            el.textContent = `⚠ dépassée de ${Math.ceil(-reste)}min`;
+            if (badge) { badge.className = 'pause-badge pause-depasse'; }
+        }
+    };
+    update();
+    const iv = setInterval(() => { if (!document.getElementById(`collabTimer_${type}`)) { clearInterval(iv); return; } update(); }, 10000);
+}
+
+// ==================== ONGLET PAUSES ADMIN (TEMPS RÉEL) ====================
+function startPausesRealtime() {
+    if (pausesUnsubscribe) pausesUnsubscribe();
+    if (pauseLiveInterval) clearInterval(pauseLiveInterval);
+
+    const today = getTodayStr();
+    pausesUnsubscribe = pausesColl.where('date', '==', today).onSnapshot(snap => {
+        pauses = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        refreshPausesLiveTable();
+    });
+
+    pauseLiveInterval = setInterval(refreshPausesLiveTable, 15000);
+}
+
+function renderPausesTab() {
+    const today = getTodayStr();
+    document.getElementById('tabPauses').innerHTML = `
+    <div class="d-flex align-items-center mb-3 gap-2 flex-wrap">
+        <h5 class="mb-0"><span class="live-dot"></span>Suivi des pauses – Temps réel</h5>
+        <span class="badge bg-secondary" id="pauseLastRefresh">--</span>
+        <small class="text-muted flex-grow-1">Mis à jour automatiquement</small>
+        <select id="pauseFilterStatut" class="form-select form-select-sm" style="width:200px" onchange="refreshPausesLiveTable()">
+            <option value="all">Tous les statuts</option>
+            <option value="en_pause">🟡 En pause</option>
+            <option value="disponible">⚪ Disponible (au poste)</option>
+            <option value="depasse">🔴 Dépassement en cours</option>
+            <option value="termine_depasse">⚠ A dépassé aujourd'hui</option>
+        </select>
+        <input type="date" id="pauseExportDate" class="form-control form-control-sm" style="width:160px" value="${today}">
+        <button class="btn btn-success btn-sm" onclick="exportPausesExcel()"><i class="fas fa-file-excel"></i> Export pauses</button>
+    </div>
+    <div class="row g-3 mb-3" id="pauseStats"></div>
+    <div class="card p-0">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-bordered mb-0" id="pauseLiveTable">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>Collaborateur</th>
+                            <th>Département</th>
+                            <th>${PAUSE_CONFIG.matin.icon} Matin (15 min)</th>
+                            <th>${PAUSE_CONFIG.dejeuner.icon} Déjeuner (45 min)</th>
+                            <th>${PAUSE_CONFIG.aprem.icon} Après-midi (15 min)</th>
+                            <th>Statut actuel</th>
+                            <th>Heures nettes</th>
+                            <th>Dépassements</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pauseLiveBody">
+                        <tr><td colspan="8" class="text-center py-4 text-muted">Chargement...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>`;
+    refreshPausesLiveTable();
+}
+
+function refreshPausesLiveTable() {
+    const today = getTodayStr();
+    const body = document.getElementById('pauseLiveBody');
+    const statsEl = document.getElementById('pauseStats');
+    const refreshEl = document.getElementById('pauseLastRefresh');
+    if (!body) return;
+
+    const now = new Date();
+    if (refreshEl) refreshEl.textContent = 'Mis à jour ' + now.toTimeString().slice(0,5);
+
+    // Stats globales
+    const enCours = pauses.filter(p => p.debut && !p.fin).length;
+    const terminees = pauses.filter(p => p.fin).length;
+    const depasses = pauses.filter(p => p.depassement).length;
+    const totalCollab = collaborators.filter(c => {
+        const arr = pointages.find(p => p.collaboratorId === c.id && p.date === today && p.type === 'arrivee' && p.signe);
+        return !!arr;
+    }).length;
+
+    if (statsEl) statsEl.innerHTML = `
+        <div class="col-6 col-md-3"><div class="card p-3 text-center border-primary"><h6>Présents</h6><h2 class="text-primary">${totalCollab}</h2></div></div>
+        <div class="col-6 col-md-3"><div class="card p-3 text-center border-warning"><h6>En pause</h6><h2 class="text-warning">${enCours}</h2></div></div>
+        <div class="col-6 col-md-3"><div class="card p-3 text-center border-success"><h6>Pauses terminées</h6><h2 class="text-success">${terminees}</h2></div></div>
+        <div class="col-6 col-md-3"><div class="card p-3 text-center border-danger"><h6>Dépassements</h6><h2 class="text-danger">${depasses}</h2></div></div>`;
+
+    // Tableau par collaborateur (seulement présents)
+    let presents = collaborators.filter(c => {
+        const arr = pointages.find(p => p.collaboratorId === c.id && p.date === today && p.type === 'arrivee' && p.signe);
+        return !!arr;
+    });
+
+    // Appliquer le filtre statut
+    const filterStatut = document.getElementById('pauseFilterStatut')?.value || 'all';
+    if (filterStatut !== 'all') {
+        presents = presents.filter(c => {
+            const cp = pauses.filter(p => p.collaboratorId === c.id);
+            const enCours = cp.find(p => p.debut && !p.fin);
+            const aDepasseAujourdhui = cp.some(p => p.depassement);
+            if (filterStatut === 'en_pause') return !!enCours && !(() => {
+                if (!enCours) return false;
+                const cfg = PAUSE_CONFIG[enCours.type];
+                return minutesSince(enCours.debut) > cfg.duree;
+            })();
+            if (filterStatut === 'depasse') {
+                if (!enCours) return false;
+                const cfg = PAUSE_CONFIG[enCours.type];
+                return minutesSince(enCours.debut) > cfg.duree;
+            }
+            if (filterStatut === 'disponible') return !enCours;
+            if (filterStatut === 'termine_depasse') return aDepasseAujourdhui;
+            return true;
+        });
+    }
+
+    if (presents.length === 0) {
+        body.innerHTML = `<tr><td colspan="8" class="text-center py-4 text-muted">Aucun résultat pour ce filtre.</td></tr>`;
+        return;
+    }
+
+    body.innerHTML = presents.map(c => {
+        const collabPauses = pauses.filter(p => p.collaboratorId === c.id);
+        const pauseEnCours = collabPauses.find(p => p.debut && !p.fin);
+        let rowClass = pauseEnCours ? 'collab-pause-row' : '';
+        let statut = '<span class="text-muted">—</span>';
+        if (pauseEnCours) {
+            const cfg = PAUSE_CONFIG[pauseEnCours.type];
+            const elapsed = minutesSince(pauseEnCours.debut);
+            const reste = cfg.duree - elapsed;
+            const elapsedStr = `${Math.floor(elapsed)}min`;
+            if (reste > 0) {
+                statut = `<span class="pause-badge pause-en-cours" id="liveStatus_${c.id}">
+                    ${cfg.icon} En pause (${elapsedStr}) – <span class="timer-live" id="liveTimer_${c.id}">${Math.ceil(reste)}min restantes</span>
+                    <div class="pause-progress mt-1"><div class="pause-progress-bar" id="liveBar_${c.id}" style="width:${Math.min(100, elapsed/cfg.duree*100).toFixed(0)}%;background:${cfg.color}"></div></div>
+                </span>`;
+            } else {
+                statut = `<span class="pause-badge pause-depasse" id="liveStatus_${c.id}">
+                    ${cfg.icon} ⚠ Dépassée de <span class="timer-live" id="liveTimer_${c.id}">${Math.ceil(-reste)}min</span>
+                </span>`;
+            }
+        }
+
+        const cols = ['matin','dejeuner','aprem'].map(type => {
+            const cfg = PAUSE_CONFIG[type];
+            const p = collabPauses.find(p => p.type === type);
+            if (!p) return '<td><span class="pause-badge pause-dispo">—</span></td>';
+            if (p.debut && !p.fin) {
+                const elapsed = minutesSince(p.debut);
+                return `<td><span class="pause-badge pause-en-cours">${p.debut} → <em>en cours</em></span></td>`;
+            }
+            const color = p.depassement ? 'pause-depasse' : 'pause-termine';
+            return `<td><span class="pause-badge ${color}">${p.debut} → ${p.fin}</span></td>`;
+        }).join('');
+
+        const nbDep = collabPauses.filter(p => p.depassement).length;
+        const depHtml = nbDep > 0
+            ? `<span class="badge bg-danger">${nbDep} dépassement${nbDep>1?'s':''}</span>`
+            : '<span class="text-muted">—</span>';
+
+        const h = computeHeuresNettes(c.id, today);
+        let heuresHtml = '<span class="text-muted">—</span>';
+        if (h) {
+            const depMin = Math.round(h.depassement * 60);
+            heuresHtml = `<strong>${formatHeures(h.nettes)}</strong>`;
+            if (depMin > 0) heuresHtml += `<br><small class="text-danger">−${depMin}min dép.</small>`;
+        }
+
+        return `<tr class="${rowClass}">
+            <td><strong>${c.name}</strong></td>
+            <td><small>${c.department || '—'}</small></td>
+            ${cols}
+            <td>${statut}</td>
+            <td>${heuresHtml}</td>
+            <td>${depHtml}</td>
+        </tr>`;
+    }).join('');
+
+    // Live timer updates pour les pauses en cours
+    presents.forEach(c => {
+        const pauseEnCours = pauses.find(p => p.collaboratorId === c.id && p.debut && !p.fin);
+        if (!pauseEnCours) return;
+        const cfg = PAUSE_CONFIG[pauseEnCours.type];
+        const timerEl = document.getElementById(`liveTimer_${c.id}`);
+        const barEl = document.getElementById(`liveBar_${c.id}`);
+        const statusEl = document.getElementById(`liveStatus_${c.id}`);
+        if (!timerEl) return;
+        const updateLive = () => {
+            if (!document.getElementById(`liveTimer_${c.id}`)) return;
+            const elapsed = minutesSince(pauseEnCours.debut);
+            const reste = cfg.duree - elapsed;
+            if (reste > 0) {
+                timerEl.textContent = `${Math.ceil(reste)}min restantes`;
+                if (barEl) { barEl.style.width = Math.min(100, elapsed/cfg.duree*100).toFixed(0)+'%'; barEl.style.background = cfg.color; }
+                if (statusEl) statusEl.className = 'pause-badge pause-en-cours';
+            } else {
+                timerEl.textContent = `dépassée de ${Math.ceil(-reste)}min`;
+                if (statusEl) statusEl.className = 'pause-badge pause-depasse';
+                if (barEl) { barEl.style.width = '100%'; barEl.style.background = '#dc3545'; }
+            }
+        };
+        const iv = setInterval(() => {
+            if (!document.getElementById(`liveTimer_${c.id}`)) { clearInterval(iv); return; }
+            updateLive();
+        }, 10000);
+    });
+}
+
+// Nettoyer les listeners en cas de déconnexion
+function stopPausesRealtime() {
+    if (pausesUnsubscribe) { pausesUnsubscribe(); pausesUnsubscribe = null; }
+    if (pauseLiveInterval) { clearInterval(pauseLiveInterval); pauseLiveInterval = null; }
+}
+
+// ==================== FIN PAUSES ====================
+
+// Utilitaires UI
+function buildKeypad(containerId, onDigit, onDelete) {
+    const cont = document.getElementById(containerId);
+    if (!cont) return;
+    cont.innerHTML = '';
+    for (let i = 1; i <= 9; i++) {
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-outline-secondary keypad-btn';
+        btn.innerText = i;
+        btn.onclick = () => onDigit(i.toString());
+        cont.appendChild(btn);
+    }
+    const btn0 = document.createElement('button');
+    btn0.className = 'btn btn-outline-secondary keypad-btn';
+    btn0.innerText = '0';
+    btn0.onclick = () => onDigit('0');
+    cont.appendChild(btn0);
+    const btnDel = document.createElement('button');
+    btnDel.className = 'btn btn-outline-danger keypad-btn';
+    btnDel.innerHTML = '<i class="fas fa-delete-left"></i>';
+    btnDel.onclick = onDelete;
+    cont.appendChild(btnDel);
+}
+function showPinPad(callback) {
+    let pin = '';
+    const modal = document.createElement('div');
+    modal.className = 'modal d-block';
+    modal.innerHTML = `<div class="modal-dialog modal-sm"><div class="modal-content"><div class="modal-header">Code PIN</div><div class="modal-body text-center"><div class="h3 border p-2 mb-3" id="pinDisplay">****</div><div id="pinKeypad"></div><button class="btn btn-primary mt-2 w-100" id="pinOk">Valider</button></div></div></div>`;
+    document.body.appendChild(modal);
+    const display = modal.querySelector('#pinDisplay');
+    const update = () => display.innerText = pin.padEnd(4, '*');
+    buildKeypad('pinKeypad', d => { if (pin.length < 4) { pin += d; update(); } }, () => { pin = pin.slice(0,-1); update(); });
+    modal.querySelector('#pinOk').onclick = () => {
+        if (pin.length === 4) {
+            const ok = callback(pin);
+            if (ok) modal.remove(); else { pin = ''; update(); }
+        } else alert('4 chiffres requis');
+    };
+    modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+}
+function showTotpVerification(callback) {
+    let code = '';
+    const modal = document.createElement('div');
+    modal.className = 'modal d-block';
+    modal.innerHTML = `<div class="modal-dialog modal-sm"><div class="modal-content"><div class="modal-header">Code TOTP</div><div class="modal-body text-center"><div class="h3 border p-2 mb-3" id="totpDisplay">------</div><div id="totpKeypad"></div><button class="btn btn-primary mt-2 w-100" id="totpOk">Valider</button></div></div></div>`;
+    document.body.appendChild(modal);
+    const display = modal.querySelector('#totpDisplay');
+    const update = () => display.innerText = code.padEnd(6, '-');
+    buildKeypad('totpKeypad', d => { if (code.length < 6) { code += d; update(); } }, () => { code = code.slice(0,-1); update(); });
+    modal.querySelector('#totpOk').onclick = () => {
+        if (code.length === 6) {
+            const ok = callback(code);
+            if (ok) modal.remove(); else { code = ''; update(); }
+        } else alert('6 chiffres requis');
+    };
+    modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+}
+function showModal(title, bodyHtml) {
+    const modal = document.createElement('div');
+    modal.className = 'modal d-block';
+    modal.innerHTML = `<div class="modal-dialog"><div class="modal-content"><div class="modal-header">${title}<button type="button" class="btn-close" onclick="closeModal()"></button></div><div class="modal-body">${bodyHtml}</div></div></div>`;
+    document.body.appendChild(modal);
+    window._currentModal = modal;
+}
+function closeModal() { if (window._currentModal) window._currentModal.remove(); window._currentModal = null; }
+</script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
